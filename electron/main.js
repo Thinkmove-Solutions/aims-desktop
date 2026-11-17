@@ -38,6 +38,23 @@ const { createTray, updateTrayState } = require('./tray');
 const { startLocalApi, stopLocalApi } = require('./local-api');
 const { setAutoStart } = require('./auto-start');
 
+// ── Chromium performance flags (must be set before app is ready) ──────────────
+// Prevent Chromium from throttling JS timers / animations when the window loses
+// focus (the most common cause of "app feels slow after Alt+Tab").
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+// Use the GPU for 2-D canvas and rasterisation — faster painting for MUI / charts.
+app.commandLine.appendSwitch('enable-gpu-rasterization');
+app.commandLine.appendSwitch('enable-accelerated-2d-canvas');
+// macOS: opt into the Metal GPU API for lower-overhead rendering.
+if (process.platform === 'darwin') {
+  app.commandLine.appendSwitch('enable-features', 'Metal');
+}
+// Avoid a quirk on some Windows/Linux GPU drivers where Chromium falls back to
+// software rendering despite a capable GPU being present.
+if (process.platform !== 'darwin') {
+  app.commandLine.appendSwitch('ignore-gpu-blocklist');
+}
+
 // Auto-update — only active in packaged production builds (not npm start)
 if (app.isPackaged) {
   require('update-electron-app').updateElectronApp({ updateInterval: '1 hour' });
@@ -124,8 +141,11 @@ function createCustomerDisplayWindow(displayId) {
     title:   'AIMS Customer Display',
     icon:    fs.existsSync(iconP) ? iconP : undefined,
     webPreferences: {
-      nodeIntegration:  false,
-      contextIsolation: true,
+      nodeIntegration:    false,
+      contextIsolation:   true,
+      backgroundThrottling: false,
+      v8CacheOptions:     'code',
+      spellcheck:         false,
     },
   });
 
@@ -247,13 +267,25 @@ function createMainWindow() {
     minHeight: 600,
     title:     'AIMS — Main',
     icon:      fs.existsSync(iconP) ? iconP : undefined,
+    // Don't show a blank window while the page loads — paint first, then reveal.
+    show:            false,
+    // Hide the native menu bar on Windows/Linux (Access key Alt to toggle it).
+    autoHideMenuBar: true,
     webPreferences: {
       nodeIntegration:    false,
       contextIsolation:   true,
-      // Allow the AIMS https page to call http://127.0.0.1:27152 (local API)
       allowRunningInsecureContent: false,
+      // Keep timers/animations running at full speed even when the window loses focus
+      backgroundThrottling: false,
+      // Cache compiled V8 bytecode — speeds up JS parse on subsequent loads
+      v8CacheOptions: 'code',
+      // Disable the background spellcheck thread — useless in a POS app
+      spellcheck: false,
     },
   });
+
+  // Show only once fully painted — eliminates the white-flash on startup.
+  mainWin.once('ready-to-show', () => mainWin.show());
 
   const appUrl = store.getConfig().appUrl || 'https://aaimsoft.com';
   mainWin.loadURL(appUrl);
@@ -262,6 +294,30 @@ function createMainWindow() {
   mainWin.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
     return { action: 'deny' };
+  });
+
+  // ── Back / forward keyboard shortcuts ──────────────────────────────────────
+  // The app has no browser chrome, so we wire up the standard navigation keys:
+  //   macOS : Cmd+[ (back)  / Cmd+] (forward)
+  //   Win/Linux: Alt+Left   / Alt+Right
+  // These match what Chrome / Firefox use, so muscle memory carries over.
+  mainWin.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    const isMac = process.platform === 'darwin';
+    const isBack = isMac
+      ? input.meta && (input.key === '[' || input.key === 'ArrowLeft')
+      : input.alt  &&  input.key === 'ArrowLeft';
+    const isForward = isMac
+      ? input.meta && (input.key === ']' || input.key === 'ArrowRight')
+      : input.alt  &&  input.key === 'ArrowRight';
+
+    if (isBack && mainWin.webContents.canGoBack()) {
+      event.preventDefault();
+      mainWin.webContents.goBack();
+    } else if (isForward && mainWin.webContents.canGoForward()) {
+      event.preventDefault();
+      mainWin.webContents.goForward();
+    }
   });
 
   // Hide to tray on close — print agent keeps running
