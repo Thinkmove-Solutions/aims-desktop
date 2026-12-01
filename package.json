@@ -1,7 +1,7 @@
 {
   "name": "aims-desktop",
   "productName": "AIMS",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "AIMS local desktop agent — print, notifications, native OS integration",
   "main": "electron/main.js",
   "scripts": {
@@ -13,7 +13,7 @@
     "make": "electron-forge make",
     "publish": "electron-forge publish",
     "lint": "echo \"No linter configured\"",
-    "test": "electron test/swipe-back.e2e.js"
+    "test": "node test/update-version.test.js && electron test/swipe-back.e2e.js"
   },
   "keywords": [],
   "author": "Thinkmove Solutions",
@@ -35,7 +35,6 @@
     "electron-squirrel-startup": "^1.0.1",
     "electron-store": "^8.2.0",
     "express": "^4.21.2",
-    "update-electron-app": "^3.0.0",
     "ws": "^8.18.0"
   }
 }

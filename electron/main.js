@@ -34,7 +34,8 @@ const fs   = require('fs');
 
 const store = require('./store');
 const PrintAgent = require('./print-agent');
-const { createTray, updateTrayState } = require('./tray');
+const { createTray, updateTrayState, setUpdateAvailable } = require('./tray');
+const updates = require('./update-check');
 const { startLocalApi, stopLocalApi } = require('./local-api');
 const { setAutoStart } = require('./auto-start');
 const { forwardScrollRelease } = require('./swipe-release');
@@ -57,10 +58,7 @@ if (process.platform !== 'darwin') {
   app.commandLine.appendSwitch('ignore-gpu-blocklist');
 }
 
-// Auto-update — only active in packaged production builds (not npm start)
-if (app.isPackaged) {
-  require('update-electron-app').updateElectronApp({ updateInterval: '1 hour' });
-}
+// Updates are announced, never installed behind the user's back — see update-check.js.
 
 // ── Single instance lock ──────────────────────────────────────────────────────
 if (!app.requestSingleInstanceLock()) {
@@ -169,7 +167,10 @@ app.whenReady().then(async () => {
     onShowApp:    () => { if (mainWin) { mainWin.show(); mainWin.focus(); } else createMainWindow(); },
     onSettings:   openSettings,
     onQuit:       () => app.quit(),
+    onCheckUpdates: updates.checkNow,
+    onUpdateClick:  updates.promptToDownload,
   });
+  updates.start((info) => setUpdateAvailable(info));
 
   // Start local HTTP API — BrowserWindow callbacks wired directly
   startLocalApi(agent, store, {

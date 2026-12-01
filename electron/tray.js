@@ -8,6 +8,9 @@ let currentState = 'disconnected';
 let _onShowApp  = null;
 let _onSettings = null;
 let _onQuit     = null;
+let _onCheckUpdates = null;
+let _onUpdateClick  = null;
+let updateInfo = null; // { version } while a newer release exists
 
 const STATE_LABELS = {
   connecting:   'Connecting…',
@@ -25,10 +28,12 @@ function iconPath(name) {
   return path.join(__dirname, '..', 'assets', name);
 }
 
-function createTray({ onShowApp, onSettings, onQuit }) {
+function createTray({ onShowApp, onSettings, onQuit, onCheckUpdates, onUpdateClick }) {
   _onShowApp  = onShowApp;
   _onSettings = onSettings;
   _onQuit     = onQuit;
+  _onCheckUpdates = onCheckUpdates;
+  _onUpdateClick  = onUpdateClick;
 
   const img = nativeImage.createFromPath(iconPath('icon-tray.png'));
   tray = new Tray(process.platform === 'darwin' ? img.resize({ width: 18, height: 18 }) : img);
@@ -50,6 +55,12 @@ function updateTrayState(state) {
   _rebuildMenu();
 }
 
+/** Pass { version } to show the update line in the menu, or null to remove it. */
+function setUpdateAvailable(info) {
+  updateInfo = info;
+  if (tray) _rebuildMenu();
+}
+
 function _rebuildMenu() {
   const menu = Menu.buildFromTemplate([
     { label: 'Show AIMS',      click: _onShowApp },
@@ -60,6 +71,10 @@ function _rebuildMenu() {
     },
     { type: 'separator' },
     { label: 'Settings',       click: _onSettings },
+    ...(updateInfo
+      ? [{ label: `Update available: ${updateInfo.version}…`, click: _onUpdateClick }]
+      : []),
+    { label: 'Check for updates…', click: _onCheckUpdates },
     { type: 'separator' },
     { label: 'Quit',           click: _onQuit },
   ]);
@@ -68,4 +83,4 @@ function _rebuildMenu() {
   tray.setToolTip(`AIMS — Print Agent ${STATE_LABELS[currentState] ?? currentState}`);
 }
 
-module.exports = { createTray, updateTrayState };
+module.exports = { createTray, updateTrayState, setUpdateAvailable };
