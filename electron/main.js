@@ -37,6 +37,8 @@ const PrintAgent = require('./print-agent');
 const { createTray, updateTrayState } = require('./tray');
 const { startLocalApi, stopLocalApi } = require('./local-api');
 const { setAutoStart } = require('./auto-start');
+const { forwardScrollRelease } = require('./swipe-release');
+const { printPdf } = require('./pdf-print');
 
 // ── Chromium performance flags (must be set before app is ready) ──────────────
 // Prevent Chromium from throttling JS timers / animations when the window loses
@@ -272,6 +274,8 @@ function createMainWindow() {
     // Hide the native menu bar on Windows/Linux (Access key Alt to toggle it).
     autoHideMenuBar: true,
     webPreferences: {
+      // Two-finger swipe to go back, like in a browser (touchpad and touchscreen).
+      preload:            path.join(__dirname, 'swipe-back.js'),
       nodeIntegration:    false,
       contextIsolation:   true,
       allowRunningInsecureContent: false,
@@ -283,6 +287,8 @@ function createMainWindow() {
       spellcheck: false,
     },
   });
+
+  forwardScrollRelease(mainWin.webContents);
 
   // Show only once fully painted — eliminates the white-flash on startup.
   mainWin.once('ready-to-show', () => mainWin.show());
@@ -402,6 +408,12 @@ function startAgent() {
 }
 
 // ── IPC handlers (settings renderer → main) ───────────────────────────────────
+
+// Manual PDF print from the web app: system dialog, paper sized to the PDF.
+ipcMain.handle('print-pdf', (event, bytes) => {
+  if (mainWin && event.sender !== mainWin.webContents) return { ok: false, error: 'untrusted sender' };
+  return printPdf(bytes);
+});
 
 ipcMain.handle('get-config', () => ({
   ...store.getConfig(),
