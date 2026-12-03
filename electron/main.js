@@ -275,7 +275,7 @@ function createMainWindow() {
     // Hide the native menu bar on Windows/Linux (Access key Alt to toggle it).
     autoHideMenuBar: true,
     webPreferences: {
-      // Two-finger swipe to go back, like in a browser (touchpad and touchscreen).
+      // Swipe right to go back, like in a browser (two fingers on a touchpad, one or two on a touchscreen).
       preload:            path.join(__dirname, 'swipe-back.js'),
       nodeIntegration:    false,
       contextIsolation:   true,

@@ -70,6 +70,25 @@ async function fingers(paths, { back = false, whileDown, oneFirst = false } = {}
   await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 }
 
+/** One finger along a series of points. */
+async function trace(points) {
+  const at = ([x, y]) => [{ x, y, id: 0 }];
+  await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(points[0]) });
+  for (const point of points.slice(1)) {
+    await cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(point) });
+    await sleep(30);
+  }
+  await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
+/** Two fingers, the second landing a moment after the first. */
+async function staggered(paths) {
+  const [first] = paths;
+  await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: first[0], y: first[1], id: 0 }] });
+  await sleep(40);
+  await fingers(paths);
+}
+
 /** Fingers resting on the glass: nothing may happen, and the tab sits on the edge. */
 async function heldStill() {
   await sleep(700);
@@ -123,9 +142,33 @@ const cases = [
     await run(`document.body.insertAdjacentHTML('beforeend', '<div role="dialog" aria-modal="true">x</div>'); true`);
     await pad();
   }],
+  // Touchscreen: one finger, from anywhere, as in Chrome.
+  ['one finger from the left edge goes back', true, () => fingers([[20, 500, 260, 500]])],
+  ['one finger from the middle of the screen goes back', true, () => fingers([[400, 600, 640, 620]])],
+  ['one finger: held still on the screen, then lifted', true, () => fingers([[300, 500, 540, 500]], { whileDown: heldStill })],
+  ['one finger: too short', false, () => fingers([[300, 500, 370, 500]])],
+  ['one finger: dragged back', false, () => fingers([[300, 500, 540, 500]], { back: true })],
+  ['one finger: swiping left', false, () => fingers([[600, 500, 300, 500]])],
+  ['one finger: vertical scroll', false, () => fingers([[300, 700, 320, 400]])],
+  ['one finger: starts as a scroll, then goes sideways', false,
+    () => trace([[300, 600], [300, 580], [300, 560], [400, 560], [500, 560], [600, 560]])],
+  ['one finger on a drag area', false, () => fingers([[20, 300, 260, 300]])],
+  ['one finger: sideways scroller keeps it', false, async () => {
+    await run(`document.getElementById('row').scrollLeft = 400; true`);
+    await sleep(100);
+    await fingers([[100, 150, 340, 150]]);
+  }],
+  ['one finger: scroller already at its left edge', true, () => fingers([[100, 150, 340, 150]])],
+  ['one finger: popup open', false, async () => {
+    await run(`document.body.insertAdjacentHTML('beforeend', '<div role="dialog" aria-modal="true">x</div>'); true`);
+    await fingers([[300, 500, 540, 500]]);
+  }],
+  ['three fingers', false, () => fingers([[20, 500, 260, 500], [80, 540, 320, 540], [140, 580, 380, 580]])],
+
+  // Touchscreen: two fingers still work, also from anywhere.
   ['two fingers from the left edge go back', true, () => fingers(two(20, 260))],
-  ['one finger', false, () => fingers([[20, 500, 260, 500]])],
-  ['two fingers away from the edge', false, () => fingers(two(300, 540))],
+  ['two fingers away from the edge go back', true, () => fingers(two(300, 540))],
+  ['two fingers: second finger lands a moment later', true, () => staggered(two(300, 540))],
   ['two fingers: held still on the screen, then lifted', true, () => fingers(two(20, 260), { whileDown: heldStill })],
   ['two fingers: waits for the second finger to lift', true, () => fingers(two(20, 260), { oneFirst: true })],
   ['two fingers: too short', false, () => fingers(two(20, 90))],

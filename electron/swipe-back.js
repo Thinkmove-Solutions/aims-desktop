@@ -1,16 +1,16 @@
 'use strict';
 
 /**
- * Two-finger swipe right = Back, as in a browser. Chrome's version is part of
+ * Swipe right = Back, as in a browser. Chrome's version is part of
  * the browser itself, so Electron doesn't have it. Preload of the main window.
  *
  * Nothing navigates while the fingers are down. Pull far enough (the edge tab
  * turns orange) and let go to go back; push it back before letting go to stay.
  *
- *   Touchpad    — horizontal `wheel` events. The page can't see the fingers
- *                 lift, so the main process reports it (swipe-release.js).
- *   Touchscreen — two fingers starting near the left edge; released once both
- *                 are off the screen.
+ *   Touchpad    — two-finger horizontal `wheel` events. The page can't see the
+ *                 fingers lift, so the main process reports it (swipe-release.js).
+ *   Touchscreen — one finger (or two) from anywhere on the screen, as in Chrome;
+ *                 released once every finger is off the screen.
  *
  * It never takes over from sideways scrolling, pinch-zoom, dragging or an open
  * popup. Unsent carts are the web app's job: its navigation blocker sees this
@@ -28,8 +28,9 @@ contextBridge.exposeInMainWorld('aimsDesktop', {
 
 // Tuning knobs — adjust on the real POS screen.
 const WHEEL_DISTANCE  = 200;    // touchpad pull needed for Back, in wheel pixels
-const TOUCH_EDGE      = 120;    // the left finger must start this close to the edge, px
 const TOUCH_DISTANCE  = 120;    // finger travel needed for Back, px
+const TOUCH_SLOP      = 15;     // px a finger moves before the gesture's direction is decided
+const TOUCH_ANGLE     = 0.6;    // at that point, vertical/horizontal above this = scrolling, not Back
 const PINCH_SLACK     = 60;     // more change than this in finger spacing = pinch
 // A pull stops counting past 125% of the distance, so pushing back a quarter of
 // it cancels however far past the fingers went.
@@ -56,7 +57,8 @@ function claimed(target) {
     const style = getComputedStyle(el);
     if (style.touchAction === 'none') return true;
     // Can still scroll towards its left edge: the swipe belongs to it.
-    const scrollsX = /(auto|scroll)/.test(style.overflowX) || el === document.scrollingElement;
+    const scrollsX = /(auto|scroll)/.test(style.overflowX) || el === document.scrollingElement
+      || el.matches('input, textarea'); // a long value scrolls inside the field
     if (scrollsX && el.scrollWidth > el.clientWidth && el.scrollLeft > 0) return true;
   }
   return false;
@@ -182,7 +184,12 @@ function onWheelRelease() {
 }
 
 // ── Touchscreen ─────────────────────────────────────────────────────────────
-let touch = null; // { start: Map(id -> {x, y}), spread, lastX, pull, ready, lifted }
+// As in Chrome: one finger (or two) swiped to the right, starting anywhere.
+// The first few pixels decide what the gesture is. Mostly sideways and to the
+// right = a Back swipe; anything else (scrolling, a leftward swipe) is left to
+// the page for the rest of the touch.
+let touch = null;          // { start: Map(id -> {x, y}), spread, lastX, pull, sideways, ready, lifted }
+let touchBlocked = false;  // a rejected gesture's fingers are still on the screen
 
 const spreadOf = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
 
@@ -191,51 +198,82 @@ function cancelTouch() {
   hideTab();
 }
 
-function onTouchStart(event) {
-  if (event.touches.length !== 2 || touch) { cancelTouch(); return; }
-  const [a, b] = event.touches;
-  if (Math.min(a.clientX, b.clientX) > TOUCH_EDGE || !allowed(a.target, b.target)) return;
+/** Not a Back swipe: ignore it until every finger is off the screen. */
+function rejectTouch() {
+  cancelTouch();
+  touchBlocked = true;
+}
+
+function beginTouch(fingers) {
+  if (!allowed(...fingers.map((t) => t.target))) { rejectTouch(); return; }
   touch = {
-    start: new Map([a, b].map((t) => [t.identifier, { x: t.clientX, y: t.clientY }])),
-    spread: spreadOf(a, b),
+    start: new Map(fingers.map((t) => [t.identifier, { x: t.clientX, y: t.clientY }])),
+    spread: fingers.length === 2 ? spreadOf(fingers[0], fingers[1]) : 0,
     lastX: 0,
     pull: 0,
+    sideways: false,
     ready: false,
     lifted: false,
   };
 }
 
+function onTouchStart(event) {
+  const fingers = Array.from(event.touches);
+  // Two fingers never land at exactly the same moment: a second finger before
+  // the first has moved makes it a two-finger swipe.
+  if (touch && !touch.sideways && touch.start.size === 1 && fingers.length === 2) {
+    beginTouch(fingers);
+    return;
+  }
+  if (touch || touchBlocked || fingers.length !== 1) { rejectTouch(); return; }
+  beginTouch(fingers);
+}
+
 function onTouchMove(event) {
   // Once one finger is up, the swipe is decided; the other may slide as it leaves.
-  if (!touch || touch.lifted || event.touches.length !== 2) return;
-  const [a, b] = event.touches;
-  if (!touch.start.has(a.identifier) || !touch.start.has(b.identifier)) { cancelTouch(); return; }
+  if (!touch || touch.lifted) return;
+  const fingers = Array.from(event.touches);
+  if (fingers.length !== touch.start.size || fingers.some((t) => !touch.start.has(t.identifier))) {
+    rejectTouch();
+    return;
+  }
 
-  const moved = [a, b].map((t) => {
+  const moved = fingers.map((t) => {
     const from = touch.start.get(t.identifier);
     return { x: t.clientX - from.x, y: t.clientY - from.y };
   });
-  const x = (moved[0].x + moved[1].x) / 2;
-  const y = Math.abs(moved[0].y + moved[1].y) / 2;
+  const x = moved.reduce((sum, m) => sum + m.x, 0) / moved.length;
+  const y = Math.abs(moved.reduce((sum, m) => sum + m.y, 0) / moved.length);
 
-  if (Math.abs(spreadOf(a, b) - touch.spread) > PINCH_SLACK || y > Math.max(40, Math.abs(x) * 0.6)) {
-    cancelTouch();
-    return;
+  if (!touch.sideways) {
+    if (Math.hypot(x, y) < TOUCH_SLOP) return; // too early to tell
+    if (x <= 0 || y > x * TOUCH_ANGLE) { rejectTouch(); return; } // scrolling, or swiping left
+    touch.sideways = true;
   }
+
+  const pinching = fingers.length === 2 && Math.abs(spreadOf(fingers[0], fingers[1]) - touch.spread) > PINCH_SLACK;
+  if (pinching || y > Math.max(60, Math.abs(x))) { rejectTouch(); return; } // swerved off sideways
+
   touch.pull = clamp(touch.pull + (x - touch.lastX), TOUCH_DISTANCE * OVERPULL);
   touch.lastX = x;
-  // Both fingers have to travel: one resting while the other moves isn't a swipe.
-  const together = Math.min(moved[0].x, moved[1].x) >= TOUCH_DISTANCE / 2;
+  // With two fingers, both have to travel: one resting while the other moves isn't a swipe.
+  const together = Math.min(...moved.map((m) => m.x)) >= TOUCH_DISTANCE / 2;
   touch.ready = together && touch.pull >= TOUCH_DISTANCE;
   showTab(together ? touch.pull / TOUCH_DISTANCE : Math.min(touch.pull / TOUCH_DISTANCE, 0.5));
 }
 
 function onTouchEnd(event) {
+  if (event.touches.length === 0) touchBlocked = false;
   if (!touch) return;
   if (event.touches.length > 0) { touch.lifted = true; return; } // wait for the last finger
   const go = touch.ready;
   cancelTouch();
   if (go && !popupOpen()) goBack();
+}
+
+function onTouchCancel(event) {
+  cancelTouch();
+  touchBlocked = event.touches.length > 0;
 }
 
 ipcRenderer.on('swipe-back:release', onWheelRelease);
@@ -245,4 +283,4 @@ window.addEventListener('wheel', onWheel, passive);
 window.addEventListener('touchstart', onTouchStart, passive);
 window.addEventListener('touchmove', onTouchMove, passive);
 window.addEventListener('touchend', onTouchEnd, passive);
-window.addEventListener('touchcancel', cancelTouch, passive);
+window.addEventListener('touchcancel', onTouchCancel, passive);
