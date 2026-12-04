@@ -197,6 +197,11 @@
     </div>
     <div id="wizardAlert" class="alert" hidden></div>
     <button class="btn btn-primary" id="btnSaveConfig">Connect</button>
+    <p style="margin-top:14px;font-size:12.5px;color:var(--muted)">
+      The print agent is optional — only needed for silent printing to local
+      printers. You can skip this and keep using AIMS.
+    </p>
+    <button class="btn btn-ghost" id="btnSkipSetup" style="margin-top:8px">Skip — Open AIMS</button>
   </div>
 </div>
 
@@ -352,6 +357,7 @@
   });
 
   document.getElementById('btnOpenAims').addEventListener('click', () => api.openAims());
+  document.getElementById('btnSkipSetup').addEventListener('click', () => { api.openAims(); window.close(); });
   document.getElementById('btnRestart').addEventListener('click', () => api.restartAgent());
   document.getElementById('btnReconfigure').addEventListener('click', () => {
     document.getElementById('setupDone').hidden = true;
