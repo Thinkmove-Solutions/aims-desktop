@@ -16,6 +16,8 @@ const STATE_LABELS = {
   connecting:   'Connecting…',
   connected:    'Connected',
   disconnected: 'Disconnected',
+  // Print agent is optional — many shops use AIMS without it.
+  not_configured: 'Not set up (optional)',
 };
 
 const STATE_ICONS = {

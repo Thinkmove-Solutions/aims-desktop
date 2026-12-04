@@ -164,13 +164,15 @@ app.whenReady().then(async () => {
 
   // Tray icon — shows agent status, gives access to Settings and Quit
   createTray({
-    onShowApp:    () => { if (mainWin) { mainWin.show(); mainWin.focus(); } else createMainWindow(); },
+    onShowApp:    showMainWindow,
     onSettings:   openSettings,
     onQuit:       () => app.quit(),
     onCheckUpdates: updates.checkNow,
     onUpdateClick:  updates.promptToDownload,
   });
   updates.start((info) => setUpdateAvailable(info));
+  // No print agent configured: show a neutral "not set up" state, not "Disconnected".
+  if (!store.hasCredentials()) updateTrayState('not_configured');
 
   // Start local HTTP API — BrowserWindow callbacks wired directly
   startLocalApi(agent, store, {
@@ -200,15 +202,11 @@ app.whenReady().then(async () => {
     onRestartAgent: () => { agent.stop(); if (store.hasCredentials()) startAgent(); },
   });
 
-  // First run — open settings wizard so the user can configure the agent.
-  // After configuration the main AIMS window is opened via "Open AIMS" in the tray.
-  if (!store.hasCredentials()) {
-    openSettings();
-  } else {
-    createMainWindow();
-    // Auto-open customer display on extended monitor if one is present
-    autoOpenCustomerDisplay();
-  }
+  // The AIMS window is always the primary screen. Settings (print agent setup)
+  // opens only when the user picks "Settings" from the tray menu.
+  createMainWindow();
+  // Auto-open customer display on extended monitor if one is present
+  if (store.hasCredentials()) autoOpenCustomerDisplay();
 
   // Start print agent if already configured
   if (store.hasCredentials()) startAgent();
@@ -217,20 +215,11 @@ app.whenReady().then(async () => {
   setAutoStart(store.getConfig().autoStart);
 });
 
-app.on('second-instance', () => {
-  if (mainWin)     { mainWin.show();     mainWin.focus();     }
-  else if (settingsWin) { settingsWin.show(); settingsWin.focus(); }
-  else showPrimaryWindow();
-});
+// Desktop shortcut / Start Menu launched while the app is already running.
+app.on('second-instance', showMainWindow);
 
-app.on('activate', () => {
-  // macOS: fires on launch AND when clicking the Dock icon.
-  // Bring whatever window is already open to the front; only create
-  // a new one if nothing is open at all.
-  if (mainWin)     { mainWin.show();     mainWin.focus();     }
-  else if (settingsWin) { settingsWin.show(); settingsWin.focus(); }
-  else showPrimaryWindow();
-});
+// macOS: fires on launch AND when clicking the Dock icon.
+app.on('activate', () => { if (app.isReady()) showMainWindow(); });
 
 app.on('window-all-closed', () => {
   // Keep the app (and print agent) running when all windows are closed
@@ -238,6 +227,8 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  // Lets the main window's close handler know it should really close.
+  app.isQuitting = true;
   closeCustomerDisplay();
   agent.stop();
   stopLocalApi();
@@ -245,9 +236,16 @@ app.on('before-quit', () => {
 
 // ── Window helpers ────────────────────────────────────────────────────────────
 
-function showPrimaryWindow() {
-  if (store.hasCredentials()) createMainWindow();
-  else openSettings();
+// Always bring the AIMS window forward — recreate it if it was closed.
+function showMainWindow() {
+  if (mainWin && !mainWin.isDestroyed()) {
+    if (mainWin.isMinimized()) mainWin.restore();
+    mainWin.show();
+    mainWin.focus();
+  } else {
+    mainWin = null;
+    createMainWindow();
+  }
 }
 
 // ── Main window (AIMS web app) ────────────────────────────────────────────────
@@ -368,11 +366,8 @@ function openSettings() {
 
   settingsWin.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 
-  settingsWin.on('close', (e) => {
-    // On first run (no main window yet) let the window actually close so the
-    // user can dismiss the wizard without quitting the whole app.
-    if (mainWin) { e.preventDefault(); settingsWin.hide(); }
-  });
+  // Settings is a secondary window: closing it really closes it (it is rebuilt
+  // on the next "Settings" click) and never affects the AIMS window.
   settingsWin.on('closed', () => { settingsWin = null; });
 }
 
@@ -441,10 +436,7 @@ ipcMain.handle('save-config', (_event, updates) => {
   return { ok: true };
 });
 
-ipcMain.handle('open-aims', () => {
-  if (mainWin) { mainWin.show(); mainWin.focus(); }
-  else createMainWindow();
-});
+ipcMain.handle('open-aims', () => showMainWindow());
 
 ipcMain.handle('get-printers', async () => {
   const win = mainWin || settingsWin || new BrowserWindow({ show: false });
