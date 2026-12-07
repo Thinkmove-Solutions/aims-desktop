@@ -289,11 +289,36 @@ function createMainWindow() {
 
   forwardScrollRelease(mainWin.webContents);
 
-  // Show only once fully painted — eliminates the white-flash on startup.
-  mainWin.once('ready-to-show', () => mainWin.show());
+  // Show once painted to avoid a white flash — but never rely on ready-to-show
+  // alone: on some Windows machines it never fires for the first load, which
+  // left the AIMS window hidden (only Settings reachable) until a reload.
+  // Whichever comes first shows it: first paint, load finished, load failed,
+  // or a short fallback timer.
+  const win = mainWin;
+  const reveal = () => { if (!win.isDestroyed() && !win.isVisible()) win.show(); };
+  win.once('ready-to-show', reveal);
+  win.webContents.once('did-finish-load', reveal);
+  const revealTimer = setTimeout(reveal, 3000);
+  win.once('closed', () => clearTimeout(revealTimer));
 
   const appUrl = store.getConfig().appUrl || 'https://aaimsoft.com';
-  mainWin.loadURL(appUrl);
+
+  // No internet yet (e.g. auto-start at Windows login before Wi-Fi connects):
+  // show the window and keep retrying instead of sitting on a blank page.
+  let retryTimer = null;
+  win.webContents.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
+    if (!isMainFrame || code === -3) return; // -3 = aborted by a newer navigation
+    console.warn(`[main] load failed (${code} ${desc}) for ${url}; retrying in 5s`);
+    reveal();
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => {
+      if (!win.isDestroyed()) win.loadURL(store.getConfig().appUrl || appUrl).catch(() => {});
+    }, 5000);
+  });
+  win.once('closed', () => clearTimeout(retryTimer));
+
+  // loadURL rejects on a failed load; did-fail-load above already handles it.
+  win.loadURL(appUrl).catch(() => {});
 
   // Open external links (target=_blank) in the system browser, not a new window
   mainWin.webContents.setWindowOpenHandler(({ url }) => {
